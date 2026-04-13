@@ -1,0 +1,132 @@
+nohup: 忽略输入
+[minio] Bucket exists: rm01
+INFO:     Started server process [3339772]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:59092 (Press CTRL+C to quit)
+INFO:     127.0.0.1:49940 - "WebSocket /ws" [accepted]
+INFO:     connection open
+[minio] Saved: rm01/context/context.md (112 bytes)
+INFO:     127.0.0.1:43326 - "GET /api/tasks HTTP/1.1" 200 OK
+[v4l2] Error listing devices: [Errno 2] No such file or directory: 'v4l2-ctl'
+INFO:     127.0.0.1:43332 - "GET /api/devices HTTP/1.1" 200 OK
+[v4l2] Error listing devices: [Errno 2] No such file or directory: 'v4l2-ctl'
+INFO:     127.0.0.1:47782 - "POST /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41816 - "GET /api/status HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=0
+INFO:     127.0.0.1:41766 - "GET / HTTP/1.1" 200 OK
+INFO:     connection closed
+[v4l2] Error listing devices: [Errno 2] No such file or directory: 'v4l2-ctl'
+INFO:     127.0.0.1:41766 - "GET /api/devices HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41754 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41778 - "WebSocket /ws" [accepted]
+INFO:     connection open
+INFO:     127.0.0.1:41794 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41806 - "GET /api/minio/stats HTTP/1.1" 200 OK
+[minio] Saved: rm01/context/context.md (112 bytes)
+INFO:     127.0.0.1:54334 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54590 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=0
+INFO:     127.0.0.1:54634 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46540 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=set_mime, video_chunks=0
+[ws] set_mime=video/webm, buffer cleared
+[ws] First video chunk received: 106206 bytes
+INFO:     127.0.0.1:46040 - "GET /api/tasks HTTP/1.1" 200 OK
+[v4l2] Error listing devices: [Errno 2] No such file or directory: 'v4l2-ctl'
+INFO:     127.0.0.1:42660 - "POST /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42660 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=13
+INFO:     127.0.0.1:42660 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42662 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42668 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42760 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44460 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:59842 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60998 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44980 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:51566 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51572 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51580 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50046 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39996 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:38958 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57312 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33196 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:39950 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39964 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39970 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43926 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38498 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:45776 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41214 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57308 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:41732 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41726 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41734 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53844 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:45366 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:42752 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33974 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:48130 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:46272 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46276 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46284 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44090 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38030 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:55326 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39560 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51036 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:55044 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55052 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55064 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56498 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:48648 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:37550 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47050 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44450 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:35244 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35250 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35262 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60270 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54288 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:54980 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35040 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59358 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:44476 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44492 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44508 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53658 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55720 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:54216 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:36392 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47462 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:56074 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56070 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56090 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52382 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37540 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:55382 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33310 - "GET /api/tasks HTTP/1.1" 200 OK
+INFO:     127.0.0.1:40688 - "GET /api/tasks HTTP/1.1" 200 OK
+[ws] Received message type=ping, video_chunks=28
+INFO:     127.0.0.1:58576 - "GET /api/minio/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58588 - "GET /api/minio/list?limit=50 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58602 - "GET /api/tasks HTTP/1.1" 200 OK
