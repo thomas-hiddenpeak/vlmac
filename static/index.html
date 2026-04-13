@@ -466,6 +466,30 @@ label {
   font-size: 11px;
   padding: 4px 6px;
 }
+.event-log {
+  max-height: 150px;
+  overflow-y: auto;
+  font-size: 11px;
+  font-family: 'SF Mono', 'Consolas', monospace;
+  line-height: 1.5;
+  color: var(--text2);
+}
+.event-log .ev {
+  display: flex;
+  gap: 6px;
+  padding: 1px 0;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+}
+.event-log .ev:hover { background: var(--surface2); }
+.event-log .ev-t { color: var(--accent); min-width: 42px; text-align: right; }
+.event-log .ev-type { min-width: 48px; }
+.event-log .ev-type.micro { color: var(--text2); }
+.event-log .ev-type.local { color: var(--orange); }
+.event-log .ev-type.partial { color: #fff176; }
+.event-log .ev-type.major { color: var(--green); }
+.event-log .ev-type.switch { color: var(--red); }
+.event-log .ev-desc { color: var(--text); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event-log-empty { color: var(--text2); font-size: 11px; font-style: italic; }
 </style>
 </head>
 <body>
@@ -480,6 +504,9 @@ label {
     <div style="flex:1"></div>
     <div class="stats">
       <span>查询: <b id="statRequests">0</b></span>
+      <span>时长: <b id="statDuration">0s</b></span>
+      <span>数据: <b id="statSize">0 KB</b></span>
+      <span id="inputBadge" class="badge">停止</span>
     </div>
   </div>
 
@@ -509,23 +536,29 @@ label {
       <div style="font-size:11px;color:var(--text2);margin-top:2px">
         <span id="deviceInfo"></span>
       </div>
-    </section>
 
-
-
-    <section>
-      <h3>采集设置</h3>
-      <div class="control-row">
-        <label>V4L2 采集设备 <small style="color:var(--text2)">(服务端 ffmpeg)</small></label>
-        <select id="captureDevice"><option value="">自动选择</option></select>
-      </div>
-      <div class="control-row">
-        <label>手动查询采样时长 <small style="color:var(--text2)">(发送问题时采集的视频秒数)</small></label>
-        <div class="slider-row">
-          <input type="range" id="captureDuration" min="3" max="30" value="10" step="1">
-          <span id="captureDurationVal">10s</span>
+      <button class="btn btn-primary" style="width:100%;padding:8px;font-size:13px;font-weight:600;margin-top:8px" id="btnStream">▶ 开启视频流</button>
+      <div id="streamIndicator" style="display:none;margin-top:6px">
+        <div style="display:flex;gap:12px;font-size:11px;color:var(--text2)">
+          <span>⏱ <span id="streamDuration">0:00</span></span>
+          <span>📦 <span id="streamChunks">0 段</span></span>
+          <span>💾 <span id="streamSize">0 KB</span></span>
+          <span>|</span>
+          <span id="activityLevel" style="color:var(--text2)">—</span>
+          <span id="eventCount" style="color:var(--text2)">0 事件</span>
         </div>
       </div>
+    </section>
+
+    <section>
+      <h3>变化事件 <span id="eventCountHeader" style="float:right;font-weight:400;text-transform:none;letter-spacing:0">0</span></h3>
+      <div id="eventLog" class="event-log">
+        <div class="event-log-empty">开启视频流后，检测到的画面变化会实时显示在这里</div>
+      </div>
+    </section>
+
+    <section>
+      <h3>分析设置</h3>
       <div class="control-row">
         <label>变化灵敏度 <small style="color:var(--text2)">(越低越敏感)</small></label>
         <div class="slider-row">
@@ -543,10 +576,10 @@ label {
       <div class="control-row">
         <label>视频码率</label>
         <select id="bitrate">
-          <option value="500K">500 Kbps (低)</option>
-          <option value="1M" selected>1 Mbps (中)</option>
-          <option value="2M">2 Mbps (高)</option>
-          <option value="4M">4 Mbps (超高)</option>
+          <option value="500000">500 Kbps (低)</option>
+          <option value="1000000" selected>1 Mbps (中)</option>
+          <option value="2000000">2 Mbps (高)</option>
+          <option value="4000000">4 Mbps (超高)</option>
         </select>
       </div>
     </section>
@@ -558,7 +591,7 @@ label {
       </div>
       <div style="margin-top:8px">
         <div class="control-row">
-          <label>采集间隔（秒）</label>
+          <label>查询间隔（秒）</label>
           <div style="display:flex;gap:6px;align-items:center">
             <input type="number" id="taskInterval" value="30" min="5" max="3600" style="width:70px;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:5px 6px;font-size:13px;text-align:center">
             <span style="font-size:11px;color:var(--text2)">5–3600</span>
@@ -571,7 +604,7 @@ label {
         <button class="btn btn-primary" style="width:100%;padding:8px;font-size:13px;font-weight:600" id="btnCreateTask">➕ 创建定时任务</button>
       </div>
       <div style="font-size:10px;color:var(--text2);margin-top:6px">
-        定时任务在服务端运行，无需保持页面打开。同一设备的任务共享采集实例。
+        定时任务共享浏览器推送的视频流，每次触发时消费缓冲区并分析。可同时运行多个任务。
       </div>
     </section>
 
@@ -620,11 +653,11 @@ label {
         <div class="message-header">
           <span class="role">系统</span>
         </div>
-        <div class="message-body">输入问题时，服务端自动从 V4L2 设备采集视频、提取关键帧并提交给 VLM 分析。创建定时任务可自动周期性分析。</div>
+        <div class="message-body">开启视频流后，输入问题即可对视频内容进行分析。创建定时任务可自动周期性分析。</div>
       </div>
     </div>
     <div class="chat-input">
-      <input type="text" id="chatInput" placeholder="输入问题，服务端自动采集视频并分析...（Enter 发送）">
+      <input type="text" id="chatInput" placeholder="开启视频流后输入问题，分析缓冲区中的视频帧...（Enter 发送）">
       <button class="btn btn-primary" id="btnSend">发送</button>
     </div>
   </div>
@@ -636,6 +669,16 @@ const $ = s => document.querySelector(s);
 let ws = null;
 let videoStream = null;
 let requestCount = 0;
+let isStreaming = false;
+let mediaRecorder = null;
+let streamMime = '';
+let streamStartTime = 0;
+let streamTimerInterval = null;
+let recorderGeneration = 0;
+let currentDuration = 0;
+let currentSizeKB = 0;
+let activityEvents = [];
+let prevImageData = null;
 
 // ---- WebSocket ----
 function connectWS() {
@@ -673,8 +716,32 @@ const messageElements = {};
 
 function handleWSMessage(msg) {
   switch (msg.type) {
-    case 'capturing':
-      setStatus('streaming', `采集中 (${msg.device}, ${msg.duration}s)...`);
+    case 'stream_status':
+      currentDuration = msg.duration || 0;
+      currentSizeKB = msg.size_kb || 0;
+      $('#streamChunks').textContent = (msg.chunks || 0) + ' 段';
+      $('#streamSize').textContent = formatSize(currentSizeKB);
+      $('#statSize').textContent = formatSize(currentSizeKB);
+      $('#statDuration').textContent = Math.round(currentDuration) + 's';
+      break;
+
+    case 'stream_reset':
+      // Server cleared video buffer after query — restart MediaRecorder
+      currentDuration = 0;
+      currentSizeKB = 0;
+      $('#streamChunks').textContent = '0 段';
+      $('#streamSize').textContent = '0 KB';
+      $('#streamDuration').textContent = '0:00';
+      $('#statSize').textContent = '0 KB';
+      $('#statDuration').textContent = '0s';
+      activityEvents = [];
+      prevImageData = null;
+      updateEventCount();
+      clearEventLog();
+      updateBadge();
+      if (isStreaming) {
+        restartMediaRecorder();
+      }
       break;
 
     case 'start':
@@ -685,6 +752,7 @@ function handleWSMessage(msg) {
       let framesInfo = totalExtracted > framesUsed
         ? `${totalExtracted}→${framesUsed} 帧`
         : `${framesUsed} 帧`;
+      if (msg.activity_events) framesInfo += ` · ${msg.activity_events} 事件`;
       const durInfo = msg.video_duration ? ` / ${msg.video_duration}s` : '';
       setStatus('analyzing', `分析中 (${framesInfo}${durInfo})...`);
       createMessage(msg.id, 'assistant', framesInfo, msg.video_duration);
@@ -716,16 +784,49 @@ function handleWSMessage(msg) {
       addSystemMessage('对话历史已清除');
       break;
 
+    case 'task_created':
+      addSystemMessage(`定时任务 ${msg.task_id} 已创建 (${msg.interval}s)`);
+      refreshWsTasks();
+      break;
+
+    case 'task_deleted':
+      addSystemMessage(`任务 ${msg.task_id} 已停止`);
+      refreshWsTasks();
+      break;
+
+    case 'task_start':
+      requestCount++;
+      $('#statRequests').textContent = requestCount;
+      createMessage(msg.id, 'assistant',
+        `${msg.frames_used} 帧` + (msg.activity_events ? ` · ${msg.activity_events} 事件` : ''),
+        msg.video_duration,
+        `任务 ${msg.task_id}`);
+      break;
+
+    case 'task_result':
+      // Task query cycle completed
+      refreshWsTasks();
+      break;
+
+    case 'task_error':
+      addSystemMessage(`任务 ${msg.task_id} 错误: ${msg.text}`, true);
+      break;
+
+    case 'task_list':
+      renderWsTaskList(msg.tasks || []);
+      break;
+
     case 'pong':
       break;
   }
 }
 
-function createMessage(id, role, framesInfo, videoDuration) {
+function createMessage(id, role, framesInfo, videoDuration, taskLabel) {
   const container = $('#chatMessages');
   const div = document.createElement('div');
   div.className = 'message';
   const badges = [];
+  if (taskLabel) badges.push(taskLabel);
   if (framesInfo) badges.push(framesInfo);
   if (videoDuration) badges.push(`${videoDuration}s 视频`);
   const badgeHtml = badges.map(b => `<span class="badge">${escapeHTML(String(b))}</span>`).join('');
@@ -809,61 +910,64 @@ function isLikelyUVC(label) {
 }
 
 async function loadDevices() {
+  const sel = $('#deviceSelect');
   try {
+    // Request permission first (may fail on non-HTTPS)
     const tempStream = await navigator.mediaDevices.getUserMedia({ video: true });
     tempStream.getTracks().forEach(t => t.stop());
-  } catch (e) {}
 
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  const videoDevices = devices.filter(d => d.kind === 'videoinput');
-  const sel = $('#deviceSelect');
-  sel.innerHTML = '';
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const videoDevices = devices.filter(d => d.kind === 'videoinput');
+    sel.innerHTML = '';
 
-  if (videoDevices.length === 0) {
-    sel.innerHTML = '<option value="">未找到视频设备</option>';
-    return;
-  }
-
-  // Separate UVC captures from regular cameras
-  const uvcDevices = [];
-  const camDevices = [];
-  videoDevices.forEach((d, i) => {
-    const label = d.label || `视频设备 ${i + 1}`;
-    if (isLikelyUVC(label)) {
-      uvcDevices.push({ device: d, label });
-    } else {
-      camDevices.push({ device: d, label });
+    if (videoDevices.length === 0) {
+      sel.innerHTML = '<option value="">未找到浏览器视频设备</option>';
+      return;
     }
-  });
 
-  if (uvcDevices.length > 0) {
-    const grp = document.createElement('optgroup');
-    grp.label = '📹 UVC 采集卡';
-    uvcDevices.forEach(d => {
-      const opt = document.createElement('option');
-      opt.value = d.device.deviceId;
-      opt.textContent = d.label;
-      grp.appendChild(opt);
+    const uvcDevices = [];
+    const camDevices = [];
+    videoDevices.forEach((d, i) => {
+      const label = d.label || `视频设备 ${i + 1}`;
+      if (isLikelyUVC(label)) {
+        uvcDevices.push({ device: d, label });
+      } else {
+        camDevices.push({ device: d, label });
+      }
     });
-    sel.appendChild(grp);
-  }
 
-  if (camDevices.length > 0) {
-    const grp = document.createElement('optgroup');
-    grp.label = '📷 摄像头';
-    camDevices.forEach(d => {
-      const opt = document.createElement('option');
-      opt.value = d.device.deviceId;
-      opt.textContent = d.label;
-      grp.appendChild(opt);
-    });
-    sel.appendChild(grp);
-  }
+    if (uvcDevices.length > 0) {
+      const grp = document.createElement('optgroup');
+      grp.label = '📹 UVC 采集卡';
+      uvcDevices.forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d.device.deviceId;
+        opt.textContent = d.label;
+        grp.appendChild(opt);
+      });
+      sel.appendChild(grp);
+    }
 
-  // Auto-select first UVC device if available, otherwise first camera
-  const preferred = uvcDevices.length > 0 ? uvcDevices[0] : camDevices[0];
-  sel.value = preferred.device.deviceId;
-  startCamera(preferred.device.deviceId);
+    if (camDevices.length > 0) {
+      const grp = document.createElement('optgroup');
+      grp.label = '📷 摄像头';
+      camDevices.forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d.device.deviceId;
+        opt.textContent = d.label;
+        grp.appendChild(opt);
+      });
+      sel.appendChild(grp);
+    }
+
+    const preferred = uvcDevices.length > 0 ? uvcDevices[0] : camDevices[0];
+    sel.value = preferred.device.deviceId;
+    startCamera(preferred.device.deviceId);
+  } catch (e) {
+    // Non-HTTPS or no camera permission — preview unavailable
+    sel.innerHTML = '<option value="">预览不可用（需 HTTPS 或 localhost）</option>';
+    $('#deviceInfo').textContent = '视频预览需要安全上下文，采集功能不受影响';
+  }
 }
 
 async function startCamera(deviceId) {
@@ -902,13 +1006,172 @@ async function startCamera(deviceId) {
 }
 
 $('#deviceSelect').addEventListener('change', (e) => {
-  if (e.target.value) startCamera(e.target.value);
+  if (e.target.value) {
+    const wasStreaming = isStreaming;
+    if (wasStreaming) stopStreaming();
+    startCamera(e.target.value).then(() => {
+      if (wasStreaming) startStreaming();
+    });
+  }
 });
 
 $('#resSelect').addEventListener('change', () => {
   const deviceId = $('#deviceSelect').value;
-  if (deviceId) startCamera(deviceId);
+  if (deviceId) {
+    const wasStreaming = isStreaming;
+    if (wasStreaming) stopStreaming();
+    startCamera(deviceId).then(() => {
+      if (wasStreaming) startStreaming();
+    });
+  }
 });
+
+// ---- Video Streaming ----
+function formatSize(kb) {
+  if (kb < 1024) return kb + ' KB';
+  return (kb / 1024).toFixed(1) + ' MB';
+}
+
+function startStreaming() {
+  if (!videoStream) {
+    addSystemMessage('请先选择视频源', true);
+    return;
+  }
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    addSystemMessage('WebSocket 未连接', true);
+    return;
+  }
+
+  const mimeTypes = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+    'video/mp4',
+  ];
+  streamMime = '';
+  for (const m of mimeTypes) {
+    if (MediaRecorder.isTypeSupported(m)) {
+      streamMime = m;
+      break;
+    }
+  }
+  if (!streamMime) {
+    addSystemMessage('浏览器不支持视频录制格式', true);
+    return;
+  }
+
+  ws.send(JSON.stringify({ type: 'set_mime', mime: streamMime.split(';')[0] }));
+  initMediaRecorder();
+
+  isStreaming = true;
+  streamStartTime = Date.now();
+  $('#btnStream').textContent = '■ 停止视频流';
+  $('#btnStream').classList.add('active');
+  $('#streamIndicator').style.display = '';
+  setStatus('streaming', '视频流传输中');
+  updateBadge();
+
+  streamTimerInterval = setInterval(updateStreamTimer, 500);
+  addSystemMessage(`视频流已开启 (${streamMime.split(';')[0]})，输入问题即可分析`);
+  startDiffEngine();
+}
+
+function initMediaRecorder() {
+  const bitrate = parseInt($('#bitrate').value) || 1000000;
+  const gen = ++recorderGeneration;
+
+  try {
+    mediaRecorder = new MediaRecorder(videoStream, {
+      mimeType: streamMime,
+      videoBitsPerSecond: bitrate,
+    });
+  } catch (e) {
+    addSystemMessage(`创建 MediaRecorder 失败: ${e.message}`, true);
+    return;
+  }
+
+  mediaRecorder.ondataavailable = (e) => {
+    if (gen !== recorderGeneration) return;
+    if (e.data.size > 0 && ws && ws.readyState === WebSocket.OPEN) {
+      e.data.arrayBuffer().then(buf => {
+        if (gen !== recorderGeneration) return;
+        ws.send(buf);
+      });
+    }
+  };
+
+  mediaRecorder.onerror = (e) => {
+    console.error('MediaRecorder error:', e);
+  };
+
+  mediaRecorder.start(1000);
+}
+
+function stopStreaming() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+  mediaRecorder = null;
+  isStreaming = false;
+
+  $('#btnStream').textContent = '▶ 开启视频流';
+  $('#btnStream').classList.remove('active');
+  $('#streamIndicator').style.display = 'none';
+  setStatus('connected', '已连接');
+
+  if (streamTimerInterval) {
+    clearInterval(streamTimerInterval);
+    streamTimerInterval = null;
+  }
+
+  updateBadge();
+  stopDiffEngine();
+  addSystemMessage('视频流已停止');
+}
+
+function restartMediaRecorder() {
+  if (!isStreaming || !videoStream) return;
+  recorderGeneration++;
+
+  if (mediaRecorder) {
+    mediaRecorder.ondataavailable = null;
+    if (mediaRecorder.state !== 'inactive') {
+      mediaRecorder.stop();
+    }
+    mediaRecorder = null;
+  }
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'set_mime', mime: streamMime.split(';')[0] }));
+  }
+
+  setTimeout(() => {
+    if (isStreaming && videoStream) {
+      streamStartTime = Date.now();
+      initMediaRecorder();
+    }
+  }, 300);
+}
+
+function updateStreamTimer() {
+  if (!isStreaming) return;
+  const elapsed = Math.floor((Date.now() - streamStartTime) / 1000);
+  const m = Math.floor(elapsed / 60);
+  const s = elapsed % 60;
+  $('#streamDuration').textContent = `${m}:${s.toString().padStart(2, '0')}`;
+  $('#statDuration').textContent = elapsed + 's';
+}
+
+function updateBadge() {
+  const badge = $('#inputBadge');
+  if (isStreaming) {
+    badge.textContent = '● 推流中';
+    badge.classList.add('active');
+  } else {
+    badge.textContent = '停止';
+    badge.classList.remove('active');
+  }
+}
 
 // ---- Send query ----
 function sendQuery(text, options = {}) {
@@ -924,10 +1187,7 @@ function sendQuery(text, options = {}) {
     system_prompt: $('#systemPrompt').value,
     scene_threshold: parseFloat($('#sceneThreshold').value),
     min_interval: parseFloat($('#minInterval').value),
-    device: $('#captureDevice').value,
-    duration: parseInt($('#captureDuration').value) || 10,
-    resolution: $('#resSelect').value,
-    bitrate: $('#bitrate').value,
+    activity_events: activityEvents,
     id: id,
   };
   if (options.noHistory) payload.no_history = true;
@@ -944,9 +1204,12 @@ $('#minInterval').addEventListener('input', (e) => {
   $('#minIntervalVal').textContent = e.target.value + 's';
 });
 
-$('#captureDuration').addEventListener('input', (e) => {
-  $('#captureDurationVal').textContent = e.target.value + 's';
-});
+$('#btnStream').addEventListener('click', () => {
+  if (isStreaming) {
+    stopStreaming();
+  } else {
+    startStreaming();
+  }
 });
 
 $('#btnClear').addEventListener('click', () => {
@@ -975,101 +1238,231 @@ function submitChat() {
   sendQuery(text);
 }
 
-// ---- Task Management ----
-async function loadCaptureDevices() {
-  try {
-    const resp = await fetch('/api/devices');
-    const data = await resp.json();
-    const devices = data.devices || [];
+// ---- Frame Diff Engine ----
+const DIFF_W = 320, DIFF_H = 180;
+const DIFF_INTERVAL = 500;
+const GRID_COLS = 16, GRID_ROWS = 9;
+const CHANGE_THRESH = 3;
 
-    // Populate capture device selector
-    const capSel = $('#captureDevice');
-    capSel.innerHTML = '<option value="">自动选择</option>';
-    devices.forEach(d => {
-      const opt = document.createElement('option');
-      opt.value = d.path;
-      opt.textContent = `${d.name} (${d.path})`;
-      capSel.appendChild(opt);
-    });
-  } catch (e) {
-    console.error('Device load error:', e);
+let diffCanvas, diffCtx;
+let diffTimerId = null;
+
+function startDiffEngine() {
+  if (!diffCanvas) {
+    diffCanvas = document.createElement('canvas');
+    diffCanvas.width = DIFF_W;
+    diffCanvas.height = DIFF_H;
+    diffCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
   }
+  prevImageData = null;
+  activityEvents = [];
+  updateEventCount();
+  clearEventLog();
+  diffTimerId = setInterval(diffAnalyze, DIFF_INTERVAL);
 }
 
-async function refreshTasks() {
-  try {
-    const resp = await fetch('/api/tasks');
-    const data = await resp.json();
-    const list = $('#taskList');
-    const taskArr = data.tasks || [];
-    $('#taskBadge').textContent = taskArr.length;
+function stopDiffEngine() {
+  if (diffTimerId) { clearInterval(diffTimerId); diffTimerId = null; }
+  const al = $('#activityLevel');
+  if (al) { al.textContent = '—'; al.style.color = 'var(--text2)'; }
+}
 
-    if (taskArr.length === 0) {
-      list.innerHTML = '<div class="task-empty">无运行中的任务</div>';
-      return;
+function diffAnalyze() {
+  if (!isStreaming) return;
+  const v = $('#video');
+  if (!v || v.videoWidth === 0 || v.readyState < 2) return;
+
+  diffCtx.drawImage(v, 0, 0, DIFF_W, DIFF_H);
+  const cur = diffCtx.getImageData(0, 0, DIFF_W, DIFF_H);
+  if (!prevImageData) { prevImageData = cur; return; }
+
+  const cd = cur.data, pd = prevImageData.data;
+  const bw = Math.floor(DIFF_W / GRID_COLS), bh = Math.floor(DIFF_H / GRID_ROWS);
+  let totalDiff = 0, changedBlocks = 0;
+  const hot = [];
+
+  for (let gy = 0; gy < GRID_ROWS; gy++) {
+    for (let gx = 0; gx < GRID_COLS; gx++) {
+      let bd = 0, cnt = 0;
+      const sx = gx * bw, sy = gy * bh;
+      for (let y = sy; y < sy + bh && y < DIFF_H; y++) {
+        for (let x = sx; x < sx + bw && x < DIFF_W; x++) {
+          const i = (y * DIFF_W + x) * 4;
+          bd += (Math.abs(cd[i]-pd[i]) + Math.abs(cd[i+1]-pd[i+1]) + Math.abs(cd[i+2]-pd[i+2])) / 3;
+          cnt++;
+        }
+      }
+      const avg = bd / cnt;
+      totalDiff += avg;
+      if (avg > 10) { changedBlocks++; hot.push({x:gx, y:gy, d:avg}); }
     }
-    list.innerHTML = '';
-    taskArr.forEach(t => {
-      const div = document.createElement('div');
-      div.className = 'task-item';
-      const dotClass = t.running ? 'running' : 'stopped';
-      const prompt = (t.timer_prompt || '').slice(0, 20);
-      div.innerHTML = `
-        <div class="task-dot ${dotClass}"></div>
-        <div class="task-info">
-          <div class="task-id">${escapeHTML(t.task_id)}</div>
-          <div class="task-meta">${escapeHTML(t.device)} · ${t.interval}s · Q${t.query_count} · ${escapeHTML(prompt)}</div>
-        </div>
-        <button class="btn-task-del" data-id="${escapeHTML(t.task_id)}" title="停止并删除">✕</button>
-      `;
-      list.appendChild(div);
-    });
-    // Bind delete buttons
-    list.querySelectorAll('.btn-task-del').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const id = btn.dataset.id;
-        await fetch(`/api/tasks/${id}`, { method: 'DELETE' });
-        refreshTasks();
-      });
-    });
-  } catch (e) {
-    console.error('Task refresh error:', e);
+  }
+
+  const avgDiff = totalDiff / (GRID_COLS * GRID_ROWS);
+  const ratio = changedBlocks / (GRID_COLS * GRID_ROWS);
+
+  const al = $('#activityLevel');
+  if (avgDiff < CHANGE_THRESH) {
+    al.textContent = '静止'; al.style.color = 'var(--text2)';
+  } else if (ratio < 0.15) {
+    al.textContent = '微动'; al.style.color = 'var(--orange)';
+  } else {
+    al.textContent = '活跃'; al.style.color = 'var(--green)';
+  }
+
+  prevImageData = cur;
+  if (avgDiff < CHANGE_THRESH) return;
+
+  const t = streamStartTime ? (Date.now() - streamStartTime) / 1000 : 0;
+  let type, desc;
+  const region = regionDesc(hot);
+  if (ratio < 0.05) {
+    type = 'micro'; desc = `微小变化 ${region}`;
+  } else if (ratio < 0.15) {
+    type = 'local'; desc = `局部变化 ${region} (${(ratio*100)|0}%画面)`;
+  } else if (ratio < 0.45) {
+    type = 'partial'; desc = `区域变化 ${region} (${(ratio*100)|0}%画面)`;
+  } else if (ratio < 0.8) {
+    type = 'major'; desc = `大面积变化 ${region} (${(ratio*100)|0}%画面)`;
+  } else {
+    type = 'switch'; desc = `全屏变化 (${(ratio*100)|0}%画面)`;
+  }
+
+  const ev = {
+    t: +t.toFixed(1), type, intensity: +avgDiff.toFixed(1),
+    ratio: +ratio.toFixed(3), desc
+  };
+  activityEvents.push(ev);
+  // Push event to server for timed tasks
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'activity_event', event: ev }));
+  }
+  updateEventCount();
+  appendEventToLog(ev);
+}
+
+function regionDesc(hot) {
+  if (!hot.length) return '';
+  let xMin = Infinity, xMax = -1, yMin = Infinity, yMax = -1;
+  let wxSum = 0, wySum = 0, wSum = 0;
+  for (const h of hot) {
+    if (h.x < xMin) xMin = h.x;
+    if (h.x > xMax) xMax = h.x;
+    if (h.y < yMin) yMin = h.y;
+    if (h.y > yMax) yMax = h.y;
+    wxSum += h.x * h.d;
+    wySum += h.y * h.d;
+    wSum += h.d;
+  }
+  const cx = ((wxSum / wSum + 0.5) / GRID_COLS * 100) | 0;
+  const cy = ((wySum / wSum + 0.5) / GRID_ROWS * 100) | 0;
+  const x1 = (xMin / GRID_COLS * 100) | 0;
+  const y1 = (yMin / GRID_ROWS * 100) | 0;
+  const x2 = ((xMax + 1) / GRID_COLS * 100) | 0;
+  const y2 = ((yMax + 1) / GRID_ROWS * 100) | 0;
+  const w = x2 - x1, h = y2 - y1;
+  if (hot.length <= 3 && w < 20 && h < 20) {
+    return `在(${cx}%,${cy}%)`;
+  }
+  return `在(${cx}%,${cy}%) 范围${x1}%-${x2}%×${y1}%-${y2}%`;
+}
+
+function updateEventCount() {
+  const n = activityEvents.length;
+  const el = $('#eventCount');
+  if (el) el.textContent = n + ' 事件';
+  const hdr = $('#eventCountHeader');
+  if (hdr) hdr.textContent = n;
+}
+
+const TYPE_LABELS = {
+  micro: '微变', local: '局部', partial: '区域', major: '大变', switch: '全屏'
+};
+
+function appendEventToLog(ev) {
+  const log = $('#eventLog');
+  if (!log) return;
+  const empty = log.querySelector('.event-log-empty');
+  if (empty) empty.remove();
+  const div = document.createElement('div');
+  div.className = 'ev';
+  const tLabel = TYPE_LABELS[ev.type] || ev.type;
+  div.innerHTML = `<span class="ev-t">${ev.t.toFixed(1)}s</span>`
+    + `<span class="ev-type ${ev.type}">${tLabel}</span>`
+    + `<span class="ev-desc">${escapeHTML(ev.desc)}</span>`;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
+function clearEventLog() {
+  const log = $('#eventLog');
+  if (log) log.innerHTML = '<div class="event-log-empty">开启视频流后，检测到的画面变化会实时显示在这里</div>';
+}
+
+// ---- WS Multi-Task Management ----
+function refreshWsTasks() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'list_tasks' }));
   }
 }
 
-$('#btnCreateTask').addEventListener('click', async () => {
-  const device = $('#captureDevice').value;
+function renderWsTaskList(taskArr) {
+  const list = $('#taskList');
+  $('#taskBadge').textContent = taskArr.length;
+
+  if (taskArr.length === 0) {
+    list.innerHTML = '<div class="task-empty">无运行中的任务</div>';
+    return;
+  }
+  list.innerHTML = '';
+  taskArr.forEach(t => {
+    const div = document.createElement('div');
+    div.className = 'task-item';
+    const dotClass = t.running ? 'running' : 'stopped';
+    const prompt = (t.prompt || '').slice(0, 20);
+    div.innerHTML = `
+      <div class="task-dot ${dotClass}"></div>
+      <div class="task-info">
+        <div class="task-id">${escapeHTML(t.task_id)}</div>
+        <div class="task-meta">${t.interval}s · ${escapeHTML(prompt)}</div>
+      </div>
+      <button class="btn-task-del" data-id="${escapeHTML(t.task_id)}" title="停止并删除">✕</button>
+    `;
+    list.appendChild(div);
+  });
+  list.querySelectorAll('.btn-task-del').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.id;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'delete_task', task_id: id }));
+      }
+    });
+  });
+}
+
+$('#btnCreateTask').addEventListener('click', () => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    addSystemMessage('WebSocket 未连接', true);
+    return;
+  }
+  if (!isStreaming) {
+    addSystemMessage('请先开启视频流', true);
+    return;
+  }
   const interval = parseInt($('#taskInterval').value) || 30;
+  const prompt = $('#taskPrompt').value.trim() || '请描述当前画面中的内容和变化。';
+  const systemPrompt = $('#systemPrompt').value.trim();
   const sceneThreshold = parseFloat($('#sceneThreshold').value);
   const minInterval = parseFloat($('#minInterval').value);
-  const timerPrompt = $('#taskPrompt').value.trim() || '请描述当前画面中的内容和变化。';
-  const systemPrompt = $('#systemPrompt').value.trim();
-  const bitrate = $('#bitrate').value;
 
-  try {
-    const resp = await fetch('/api/tasks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        device: device,
-        interval: interval,
-        scene_threshold: sceneThreshold,
-        min_interval: minInterval,
-        bitrate: bitrate,
-        timer_prompt: timerPrompt,
-        system_prompt: systemPrompt,
-      }),
-    });
-    const data = await resp.json();
-    if (data.error) {
-      addSystemMessage(`任务创建失败: ${data.error}`, true);
-    } else {
-      addSystemMessage(`定时任务 ${data.task_id} 已创建 (${data.device}, ${data.interval}s)`);
-    }
-    refreshTasks();
-  } catch (e) {
-    addSystemMessage(`任务创建失败: ${e.message}`, true);
-  }
+  ws.send(JSON.stringify({
+    type: 'create_task',
+    interval: interval,
+    prompt: prompt,
+    system_prompt: systemPrompt,
+    scene_threshold: sceneThreshold,
+    min_interval: minInterval,
+  }));
 });
 
 // ---- Storage Panel ----
@@ -1141,9 +1534,7 @@ $('#btnCloseViewer').addEventListener('click', () => {
 // ---- Init ----
 connectWS();
 loadDevices();
-loadCaptureDevices();
 refreshStorage();
-refreshTasks();
 
 setInterval(() => {
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -1153,8 +1544,6 @@ setInterval(() => {
 
 // Auto-refresh storage every 60s
 setInterval(refreshStorage, 60000);
-// Auto-refresh tasks every 10s
-setInterval(refreshTasks, 10000);
 </script>
 </body>
 </html>
