@@ -739,10 +739,11 @@ async def extract_frames_from_bytes(
     activity_events: list[dict] | None = None,
     video_duration: float = 0,
 ) -> tuple[list[str], list[str], dict]:
-    """Extract key frames via scene detection + periodic baseline.
+    """Extract key frames via scene detection + activity-event-driven selection.
 
-    Activity events are used for annotation and smart downsampling only,
-    NOT injected into the ffmpeg select filter (which caused failures).
+    When activity events exist: frames are extracted near event timestamps
+    (content-driven), with a sparse gap-filler for quiet sections.
+    When no events: very sparse periodic baseline (scene detection primary).
 
     Returns (frames_b64, annotations, stats).
     """
@@ -771,11 +772,41 @@ async def extract_frames_from_bytes(
                   f"threshold={scene_threshold}, interval={min_interval}s, "
                   f"events={n_events}, duration={actual_duration:.1f}s")
 
-            # Simple, reliable select: scene change + periodic baseline
+            # ---- Adaptive select filter ----
+            # Cluster activity event timestamps (merge within 2s)
+            event_times: list[float] = []
+            if activity_events and actual_duration > 0:
+                raw = sorted(set(round(ev.get("t", 0), 1) for ev in activity_events))
+                for t in raw:
+                    if event_times and t - event_times[-1] < 2.0:
+                        continue
+                    event_times.append(t)
+                event_times = event_times[:20]  # Cap filter complexity
+
+            select_parts = [f"eq(n\\,0)", f"gt(scene\\,{scene_threshold})"]
+
+            if event_times:
+                # Event-driven mode: extract frames near detected changes
+                for t in event_times:
+                    lo = max(0, t - 0.5)
+                    hi = t + 0.5
+                    select_parts.append(f"between(t\\,{lo:.1f}\\,{hi:.1f})")
+                # Sparse gap-filler for quiet sections
+                gap_fill = max(min_interval * 3, 15.0)
+                select_parts.append(f"gte(t-prev_selected_t\\,{gap_fill:.1f})")
+                print(f"[extract] Event-driven mode: {len(event_times)} event clusters, "
+                      f"gap-fill={gap_fill:.0f}s")
+            else:
+                # No events (static scene): very sparse periodic baseline
+                sparse = max(min_interval * 2, 8.0)
+                if actual_duration > 0:
+                    sparse = max(sparse, actual_duration / 4)
+                select_parts.append(f"gte(t-prev_selected_t\\,{sparse:.1f})")
+                print(f"[extract] Sparse periodic mode: interval={sparse:.1f}s (no events)")
+
+            select_expr = "+".join(select_parts)
             vf = (
-                f"select='eq(n\\,0)"
-                f"+gt(scene\\,{scene_threshold})"
-                f"+gte(t-prev_selected_t\\,{min_interval})',"
+                f"select='{select_expr}',"
                 f"scale='min(1024,iw)':'-1'"
             )
             out_pattern = os.path.join(tmpdir, "key_%06d.jpg")
@@ -795,7 +826,8 @@ async def extract_frames_from_bytes(
                 if f.startswith("key_") and f.endswith(".jpg")
             )
             total_extracted = len(key_files)
-            print(f"[extract] Scene+baseline extracted {total_extracted} frames")
+            print(f"[extract] Scene+event extracted {total_extracted} frames"
+                  f" ({len(event_times)} event clusters)")
 
             # Fallback: 0.5fps if nothing extracted
             if total_extracted == 0:
