@@ -871,11 +871,6 @@ async def websocket_endpoint(ws: WebSocket):
         "context.md",
     )
 
-    # Video stream accumulation: raw bytes from MediaRecorder chunks
-    video_chunks: list[bytes] = []
-    video_start_time: float = 0
-    video_mime: str = "video/webm"
-
     # Conversation history (text only, images not repeated)
     history: list[dict] = []
     max_history = 20
@@ -886,62 +881,63 @@ async def websocket_endpoint(ws: WebSocket):
     client = httpx.AsyncClient()
 
     async def _handle_query(msg):
-        """Process a query in the background so the message loop stays responsive."""
-        nonlocal video_chunks, video_start_time
+        """Capture video from V4L2 device, extract frames, query VLM, stream response."""
+        nonlocal session_query_count
 
         user_text = msg.get("text", "请分析视频内容")
-        system_prompt = msg.get("system_prompt",
-            "你是一个敏锐的视觉观察助手。你会收到一段连续视频流中按时间顺序排列的帧截图。"
-            "每帧配有时间戳和前端实时检测到的画面变化描述。"
-            "请你特别注意：1.前后帧之间的具体视觉差异 2.人物的动作和表情变化 "
-            "3.画面中元素的任何状态变化。"
-            "注意：帧标注仅描述像素层面的变化范围，请根据你自己的视觉分析来判断实际发生了什么。")
+        system_prompt = msg.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
         req_id = msg.get("id", str(time.time()))
         scene_threshold = msg.get("scene_threshold", 0.05)
-        min_interval = msg.get("min_interval", 3.0)
-        activity_events = msg.get("activity_events", [])
+        min_interval_val = msg.get("min_interval", 3.0)
+        device = msg.get("device", "")
+        duration = min(max(msg.get("duration", 10), 3), 120)
+        resolution = msg.get("resolution", "1920x1080")
+        bitrate = msg.get("bitrate", "1M")
+        no_history = msg.get("no_history", False)
+
+        # Auto-detect device
+        if not device:
+            devs = list_v4l2_devices()
+            if devs:
+                device = devs[0]["path"]
+
+        if not device:
+            await ws.send_json({"type": "error", "id": req_id,
+                                "text": "未找到可用的 V4L2 采集设备"})
+            await ws.send_json({"type": "done", "id": req_id})
+            return
+
+        # Notify client that capture is starting
+        await ws.send_json({"type": "capturing", "id": req_id,
+                            "device": device, "duration": duration})
 
         frames = []
         annotations = []
-        video_duration = 0
         extract_stats = {}
 
-        if video_chunks:
-            video_bytes = b"".join(video_chunks)
-            ext = "webm" if "webm" in video_mime else "mp4"
-            video_duration = time.time() - video_start_time if video_start_time else 0
-
-            # Reset buffer immediately so new data accumulates during processing
-            video_chunks.clear()
-            video_start_time = 0
-            await ws.send_json({"type": "stream_reset"})
-
-            if ext == "webm" and video_bytes[:4] != b'\x1a\x45\xdf\xa3':
-                print(f"[extract] WARNING: WebM EBML header unexpected "
-                      f"({len(video_bytes)} bytes, first 8: {video_bytes[:8].hex()}), "
-                      f"attempting extraction anyway")
-
-            frames, annotations, extract_stats = await extract_frames_from_bytes(
-                video_bytes, ext, scene_threshold, min_interval,
-                activity_events, video_duration)
+        cm = get_capture_manager(device, resolution, bitrate)
+        try:
+            video_bytes = await cm.capture_segment(duration)
+            if video_bytes:
+                frames, annotations, extract_stats = await extract_frames_from_bytes(
+                    video_bytes, "webm", scene_threshold, min_interval_val,
+                    activity_events=[], video_duration=duration)
+        finally:
+            release_capture_manager(device)
 
         # Build VLM request
-        no_history = msg.get("no_history", False)
         messages_list = [{"role": "system", "content": system_prompt}]
         if not no_history:
             messages_list.extend(history[-max_history:])
 
         content_parts = []
         if frames:
-            actual_dur = extract_stats.get("actual_duration", video_duration)
+            actual_dur = extract_stats.get("actual_duration", duration)
             n_sub = extract_stats.get("submitted", len(frames))
             n_total = extract_stats.get("total_extracted", n_sub)
-            n_ev = extract_stats.get("activity_events", 0)
             header = f"[以下是从最近 {round(actual_dur)}秒 视频流中提取的 {n_sub} 个关键帧"
             if n_total > n_sub:
-                header += f"（从 {n_total} 帧中智能采样，优先保留有操作变化的时刻）"
-            if n_ev > 0:
-                header += f"。前端检测到 {n_ev} 次画面变化事件，已标注在帧描述中"
+                header += f"（从 {n_total} 帧中智能采样）"
             header += "。]"
             content_parts.append({"type": "text", "text": header})
             for i, fb64 in enumerate(frames):
@@ -957,8 +953,7 @@ async def websocket_endpoint(ws: WebSocket):
         await ws.send_json({"type": "start", "id": req_id,
                             "frames_used": len(frames),
                             "total_extracted": extract_stats.get("total_extracted", 0),
-                            "activity_events": len(activity_events),
-                            "video_duration": round(extract_stats.get("actual_duration", video_duration), 1)})
+                            "video_duration": round(extract_stats.get("actual_duration", 0), 1)})
         response_text = await stream_vlm_response(client, messages_list, ws, req_id)
 
         if not no_history:
@@ -969,10 +964,9 @@ async def websocket_endpoint(ws: WebSocket):
         # Save result to MinIO (append to session file)
         if response_text:
             try:
-                nonlocal session_query_count
                 session_query_count += 1
                 ts = datetime.now(timezone.utc)
-                actual_dur = extract_stats.get("actual_duration", video_duration)
+                actual_dur = extract_stats.get("actual_duration", 0)
                 section = ""
                 if session_query_count == 1:
                     section += f"# VLMac 会话记录 — {session_start.strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n"
@@ -986,7 +980,6 @@ async def websocket_endpoint(ws: WebSocket):
                 )
                 loop = asyncio.get_event_loop()
                 await loop.run_in_executor(None, append_to_minio, session_filename, section)
-                # Append to context.md
                 ctx_section = (
                     f"## 查询 {session_query_count} — {ts.strftime('%H:%M:%S')}\n\n"
                     f"**提问**: {user_text}\n"
@@ -1018,45 +1011,14 @@ async def websocket_endpoint(ws: WebSocket):
             if message["type"] == "websocket.disconnect":
                 break
 
-            # Binary message = video chunk from MediaRecorder
-            if "bytes" in message and message["bytes"]:
-                chunk_data = message["bytes"]
-
-                # First chunk must have EBML header for valid WebM
-                if not video_chunks and "webm" in video_mime:
-                    if chunk_data[:4] != b'\x1a\x45\xdf\xa3':
-                        # Stale chunk from old recorder before restart — discard
-                        continue
-
-                video_chunks.append(chunk_data)
-                if not video_start_time:
-                    video_start_time = time.time()
-                    print(f"[ws] First video chunk received: {len(chunk_data)} bytes")
-
-                total_size = sum(len(c) for c in video_chunks)
-                duration = time.time() - video_start_time
-                await ws.send_json({
-                    "type": "stream_status",
-                    "chunks": len(video_chunks),
-                    "size_kb": total_size // 1024,
-                    "duration": round(duration, 1),
-                })
-                continue
-
-            # Text message = JSON command
+            # Only handle text (JSON) messages
             if "text" not in message or not message["text"]:
                 continue
 
             msg = json.loads(message["text"])
-            print(f"[ws] Received message type={msg.get('type')}, video_chunks={len(video_chunks)}")
+            print(f"[ws] Received message type={msg.get('type')}")
 
-            if msg["type"] == "set_mime":
-                video_mime = msg.get("mime", "video/webm")
-                video_chunks.clear()
-                video_start_time = 0
-                print(f"[ws] set_mime={video_mime}, buffer cleared")
-
-            elif msg["type"] == "query":
+            if msg["type"] == "query":
                 if query_lock.locked():
                     print(f"[ws] Query skipped — previous query still running")
                     await ws.send_json({"type": "error", "id": msg.get("id", ""),
@@ -1067,15 +1029,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif msg["type"] == "clear_history":
                 history.clear()
-                video_chunks.clear()
-                video_start_time = 0
                 await ws.send_json({"type": "history_cleared"})
-                await ws.send_json({"type": "stream_reset"})
-
-            elif msg["type"] == "reset_stream":
-                video_chunks.clear()
-                video_start_time = 0
-                await ws.send_json({"type": "stream_reset"})
 
             elif msg["type"] == "ping":
                 await ws.send_json({"type": "pong"})

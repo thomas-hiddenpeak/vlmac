@@ -5,12 +5,19 @@
 
 ## 架构概览
 
-VLMac 支持**多任务并行**：多个任务可同时运行，共享相同设备的任务复用同一个 ffmpeg 采集实例。每个任务有独立的分析参数（提示词、间隔、灵敏度等）和独立的 MinIO 会话文件。
+统一采集架构：所有视频采集均通过服务端 ffmpeg 从 V4L2 设备采集，无需浏览器推流。
+支持两种使用模式：
+
+- **手动查询**：通过 WebSocket 发送问题 → 服务端临时采集 N 秒 → 提取帧 → VLM 流式回答
+- **定时任务**：通过 REST API 创建 → 服务端周期性采集+分析，无需保持浏览器打开
+
+多个任务共享相同设备的 CaptureManager（ffmpeg 实例）。
 
 ```
 设备 /dev/video0 → CaptureManager (共享)
                      ├── Task abc123 (30s, prompt A)
-                     └── Task def456 (60s, prompt B)
+                     ├── Task def456 (60s, prompt B)
+                     └── WebSocket 手动查询 (临时借用)
 ```
 
 ## 环境变量
@@ -180,7 +187,19 @@ VLMac 支持**多任务并行**：多个任务可同时运行，共享相同设�
 
 ### `ws://<host>:59092/ws`
 
-WebUI 使用的双向 WebSocket 通道，传输二进制视频块（WebM/VP9）和 JSON 控制消息。与 Headless 任务独立运行。
+WebUI 使用的双向 WebSocket 通道，仅传输 JSON 消息（不再传输二进制视频流）。
+
+**客户端 → 服务端**：
+- `{type: "query", text, device, duration, scene_threshold, min_interval, resolution, bitrate, system_prompt, id}` — 发起查询，服务端自动从指定设备采集 `duration` 秒视频后分析
+- `{type: "clear_history"}` — 清除对话历史
+- `{type: "ping"}` — 心跳
+
+**服务端 → 客户端**：
+- `{type: "capturing", device, duration}` — 采集开始
+- `{type: "start", frames_used, total_extracted, video_duration}` — VLM 分析开始
+- `{type: "token", text}` — 流式回答 token
+- `{type: "done"}` — 查询完成
+- `{type: "error", text}` — 错误信息
 
 ---
 
