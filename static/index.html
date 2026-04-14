@@ -466,6 +466,79 @@ label {
   font-size: 11px;
   padding: 4px 6px;
 }
+
+/* Config cards */
+.config-list {
+  max-height: 250px;
+  overflow-y: auto;
+}
+.config-card {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+}
+.config-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.config-card-header .config-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.config-card-meta {
+  font-size: 10px;
+  color: var(--text2);
+  line-height: 1.4;
+  margin-bottom: 6px;
+}
+.config-card-actions {
+  display: flex;
+  gap: 6px;
+}
+.config-card-actions .btn {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+.config-empty {
+  color: var(--text2);
+  font-size: 11px;
+  font-style: italic;
+  padding: 4px 0;
+}
+.save-config-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.save-config-row input {
+  flex: 1;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.save-config-row .btn {
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 5px 10px;
+}
+.config-status {
+  font-size: 11px;
+  color: var(--text2);
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  background: var(--surface2);
+  border-radius: 4px;
+  line-height: 1.5;
+}
+
 .event-log {
   max-height: 150px;
   overflow-y: auto;
@@ -576,8 +649,8 @@ label {
       <div class="control-row">
         <label>视频码率</label>
         <select id="bitrate">
-          <option value="500000">500 Kbps (低)</option>
-          <option value="1000000" selected>1 Mbps (中)</option>
+          <option value="500000" selected>500 Kbps (低)</option>
+          <option value="1000000">1 Mbps (中)</option>
           <option value="2000000">2 Mbps (高)</option>
           <option value="4000000">4 Mbps (超高)</option>
         </select>
@@ -585,10 +658,20 @@ label {
     </section>
 
     <section>
-      <h3>定时任务 <span id="taskBadge" style="float:right;font-weight:400;text-transform:none;letter-spacing:0;color:var(--text2)">0</span></h3>
-      <div class="task-list" id="taskList">
-        <div class="task-empty">无运行中的任务</div>
+      <h3>配置</h3>
+      <div class="config-status" id="configStatus" style="font-size:12px;color:var(--text2);margin-bottom:8px">未保存</div>
+      <div class="btn-group" style="width:100%">
+        <button class="btn btn-primary" style="flex:1" id="btnSaveConfig">💾 保存配置</button>
+        <button class="btn btn-secondary" style="flex:1" id="btnLoadConfig">📂 加载配置</button>
       </div>
+      <div style="font-size:10px;color:var(--text2);margin-top:6px">
+        保存/加载当前所有面板设置（提示词、间隔、灵敏度、码率等）。
+      </div>
+    </section>
+
+    <section>
+      <h3>定时任务 <span id="taskBadge" style="float:right;font-weight:400;text-transform:none;letter-spacing:0;color:var(--text2)">停止</span></h3>
+      <div id="taskStatus" style="font-size:12px;color:var(--text2);margin-bottom:8px">无运行中的任务</div>
       <div style="margin-top:8px">
         <div class="control-row">
           <label>查询间隔（秒）</label>
@@ -601,10 +684,13 @@ label {
           <label>任务提示词</label>
           <textarea id="taskPrompt" rows="2" style="font-size:12px" placeholder="每次定时查询发送的提示词">请描述当前画面中的内容和变化。</textarea>
         </div>
-        <button class="btn btn-primary" style="width:100%;padding:8px;font-size:13px;font-weight:600" id="btnCreateTask">➕ 创建定时任务</button>
+        <div class="btn-group" style="width:100%">
+          <button class="btn btn-primary" style="flex:1;padding:8px;font-size:13px;font-weight:600" id="btnStartTask">▶ 启动任务</button>
+          <button class="btn btn-danger" style="padding:8px;font-size:13px;font-weight:600" id="btnStopTask">⏹ 停止任务</button>
+        </div>
       </div>
       <div style="font-size:10px;color:var(--text2);margin-top:6px">
-        定时任务共享浏览器推送的视频流，每次触发时消费缓冲区并分析。可同时运行多个任务。
+        启动后自动开启推流并创建定时任务（单任务模式，新任务自动替换旧任务）。
       </div>
     </section>
 
@@ -785,13 +871,18 @@ function handleWSMessage(msg) {
       break;
 
     case 'task_created':
-      addSystemMessage(`定时任务 ${msg.task_id} 已创建 (${msg.interval}s)`);
-      refreshWsTasks();
+      addSystemMessage(`定时任务 ${msg.task_id} 已启动 (${msg.interval}s)`);
+      updateTaskStatus(msg.task_id, msg.interval);
       break;
 
     case 'task_deleted':
-      addSystemMessage(`任务 ${msg.task_id} 已停止`);
-      refreshWsTasks();
+      addSystemMessage(`任务已停止`);
+      updateTaskStatus(null);
+      break;
+
+    case 'all_tasks_stopped':
+      addSystemMessage(`任务已停止`);
+      updateTaskStatus(null);
       break;
 
     case 'task_start':
@@ -805,7 +896,6 @@ function handleWSMessage(msg) {
 
     case 'task_result':
       // Task query cycle completed
-      refreshWsTasks();
       break;
 
     case 'task_error':
@@ -813,7 +903,26 @@ function handleWSMessage(msg) {
       break;
 
     case 'task_list':
-      renderWsTaskList(msg.tasks || []);
+      if (msg.tasks && msg.tasks.length > 0) {
+        const t = msg.tasks[0];
+        updateTaskStatus(t.task_id, t.interval);
+      } else {
+        updateTaskStatus(null);
+      }
+      break;
+
+    case 'start_streaming':
+      if (!isStreaming) {
+        startStreaming();
+        addSystemMessage('REST API 触发推流启动');
+      }
+      break;
+
+    case 'stop_streaming':
+      if (isStreaming) {
+        stopStreaming();
+        addSystemMessage('REST API 触发推流停止');
+      }
       break;
 
     case 'pong':
@@ -1399,56 +1508,39 @@ function clearEventLog() {
   if (log) log.innerHTML = '<div class="event-log-empty">开启视频流后，检测到的画面变化会实时显示在这里</div>';
 }
 
-// ---- WS Multi-Task Management ----
+// ---- Single Task Management ----
+let currentTaskId = null;
+
+function updateTaskStatus(taskId, interval) {
+  currentTaskId = taskId || null;
+  const badge = $('#taskBadge');
+  const status = $('#taskStatus');
+  if (currentTaskId) {
+    badge.textContent = '运行中';
+    badge.style.color = 'var(--green)';
+    status.innerHTML = `<span style="color:var(--green)">● 任务 ${escapeHTML(currentTaskId)} 运行中</span> (${interval}s 间隔)`;
+  } else {
+    badge.textContent = '停止';
+    badge.style.color = 'var(--text2)';
+    status.textContent = '无运行中的任务';
+  }
+}
+
 function refreshWsTasks() {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'list_tasks' }));
   }
 }
 
-function renderWsTaskList(taskArr) {
-  const list = $('#taskList');
-  $('#taskBadge').textContent = taskArr.length;
-
-  if (taskArr.length === 0) {
-    list.innerHTML = '<div class="task-empty">无运行中的任务</div>';
-    return;
-  }
-  list.innerHTML = '';
-  taskArr.forEach(t => {
-    const div = document.createElement('div');
-    div.className = 'task-item';
-    const dotClass = t.running ? 'running' : 'stopped';
-    const prompt = (t.prompt || '').slice(0, 20);
-    div.innerHTML = `
-      <div class="task-dot ${dotClass}"></div>
-      <div class="task-info">
-        <div class="task-id">${escapeHTML(t.task_id)}</div>
-        <div class="task-meta">${t.interval}s · ${escapeHTML(prompt)}</div>
-      </div>
-      <button class="btn-task-del" data-id="${escapeHTML(t.task_id)}" title="停止并删除">✕</button>
-    `;
-    list.appendChild(div);
-  });
-  list.querySelectorAll('.btn-task-del').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'delete_task', task_id: id }));
-      }
-    });
-  });
-}
-
-$('#btnCreateTask').addEventListener('click', () => {
+$('#btnStartTask').addEventListener('click', () => {
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     addSystemMessage('WebSocket 未连接', true);
     return;
   }
-  if (!isStreaming) {
-    addSystemMessage('请先开启视频流', true);
-    return;
-  }
+
+  // 同步启动推流 + 创建任务
+  if (!isStreaming) startStreaming();
+
   const interval = parseInt($('#taskInterval').value) || 30;
   const prompt = $('#taskPrompt').value.trim() || '请描述当前画面中的内容和变化。';
   const systemPrompt = $('#systemPrompt').value.trim();
@@ -1463,6 +1555,116 @@ $('#btnCreateTask').addEventListener('click', () => {
     scene_threshold: sceneThreshold,
     min_interval: minInterval,
   }));
+});
+
+$('#btnStopTask').addEventListener('click', () => {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'stop_all_tasks' }));
+  }
+  if (isStreaming) stopStreaming();
+});
+
+// ---- Config Management (single global config) ----
+function formatBitrateLabel(val) {
+  const n = parseInt(val) || 500000;
+  if (n >= 1000000) return (n / 1000000) + ' Mbps';
+  return (n / 1000) + ' Kbps';
+}
+
+function updateConfigStatus(cfg) {
+  const el = $('#configStatus');
+  if (!cfg || Object.keys(cfg).length === 0) {
+    el.textContent = '未保存';
+    return;
+  }
+  const parts = [];
+  if (cfg.interval) parts.push(`间隔 ${cfg.interval}s`);
+  if (cfg.scene_threshold != null) parts.push(`灵敏度 ${cfg.scene_threshold}`);
+  if (cfg.bitrate) parts.push(`码率 ${formatBitrateLabel(cfg.bitrate)}`);
+  if (cfg.min_interval != null) parts.push(`采样 ${cfg.min_interval}s`);
+  el.innerHTML = parts.join(' · ') +
+    (cfg.prompt ? `<br>提示: ${escapeHTML((cfg.prompt || '').slice(0, 50))}${(cfg.prompt||'').length > 50 ? '...' : ''}` : '');
+}
+
+async function loadConfig() {
+  try {
+    const resp = await fetch('/api/config');
+    const data = await resp.json();
+    const cfg = data.config || {};
+    updateConfigStatus(cfg);
+    applyConfigToPanel(cfg);
+  } catch (e) {
+    console.error('loadConfig error:', e);
+  }
+}
+
+function applyConfigToPanel(cfg) {
+  if (!cfg) return;
+  if (cfg.device) {
+    const sel = $('#deviceSelect');
+    if ([...sel.options].some(o => o.value === cfg.device)) {
+      sel.value = cfg.device;
+    }
+  }
+  if (cfg.interval) $('#taskInterval').value = cfg.interval;
+  if (cfg.prompt) $('#taskPrompt').value = cfg.prompt;
+  if (cfg.system_prompt != null) $('#systemPrompt').value = cfg.system_prompt;
+  if (cfg.scene_threshold != null) {
+    $('#sceneThreshold').value = cfg.scene_threshold;
+    $('#sceneThresholdVal').textContent = cfg.scene_threshold;
+  }
+  if (cfg.min_interval != null) {
+    $('#minInterval').value = cfg.min_interval;
+    $('#minIntervalVal').textContent = cfg.min_interval + 's';
+  }
+  if (cfg.resolution) $('#resSelect').value = cfg.resolution;
+  if (cfg.bitrate) $('#bitrate').value = cfg.bitrate;
+}
+
+function collectConfig() {
+  return {
+    device: $('#deviceSelect').value,
+    interval: parseInt($('#taskInterval').value) || 30,
+    prompt: $('#taskPrompt').value.trim() || '请描述当前画面中的内容和变化。',
+    system_prompt: $('#systemPrompt').value.trim(),
+    scene_threshold: parseFloat($('#sceneThreshold').value) || 0.05,
+    min_interval: parseFloat($('#minInterval').value) || 3.0,
+    resolution: $('#resSelect').value,
+    bitrate: $('#bitrate').value,
+  };
+}
+
+$('#btnSaveConfig').addEventListener('click', async () => {
+  const config = collectConfig();
+  try {
+    const resp = await fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+    const data = await resp.json();
+    if (data.error) {
+      addSystemMessage(`保存失败: ${data.error}`, true);
+    } else {
+      addSystemMessage('配置已保存');
+      updateConfigStatus(data.config);
+    }
+  } catch (e) {
+    addSystemMessage(`保存配置失败: ${e.message}`, true);
+  }
+});
+
+$('#btnLoadConfig').addEventListener('click', async () => {
+  try {
+    const resp = await fetch('/api/config');
+    const data = await resp.json();
+    const cfg = data.config || {};
+    applyConfigToPanel(cfg);
+    updateConfigStatus(cfg);
+    addSystemMessage('配置已加载');
+  } catch (e) {
+    addSystemMessage(`加载配置失败: ${e.message}`, true);
+  }
 });
 
 // ---- Storage Panel ----
@@ -1535,6 +1737,7 @@ $('#btnCloseViewer').addEventListener('click', () => {
 connectWS();
 loadDevices();
 refreshStorage();
+loadConfig();
 
 setInterval(() => {
   if (ws && ws.readyState === WebSocket.OPEN) {

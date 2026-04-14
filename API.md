@@ -1,7 +1,7 @@
 # VLMac API 文档
 
-**服务端口**: `59092`  
-**Base URL**: `http://<host>:59092`
+**服务端口**: `59093`  
+**Base URL**: `http://<host>:59093`
 
 ## 架构概览
 
@@ -17,7 +17,7 @@
   ├── WS Binary → 服务端 video_chunks 缓冲
   ├── Diff Engine → activityEvents → WS activity_event → 服务端 server_activity_events
   ├── 手动查询: sendQuery → WS query → 消费缓冲 → VLM
-  └── 定时任务: WS create_task → 服务端周期消费缓冲 → VLM
+  └── 定时任务: WS create_task → 服务端周期消费缓冲 → VLM（单任务模式）
 ```
 
 ## 环境变量
@@ -26,7 +26,7 @@
 |------|--------|------|
 | `VLLM_BASE_URL` | `http://localhost:58000` | vLLM 服务地址 |
 | `VLLM_MODEL` | `RM-01 VLM` | vLLM 模型名称 |
-| `MINIO_ENDPOINT` | `localhost:9000` | MinIO 服务地址 |
+| `MINIO_ENDPOINT` | `localhost:59000` | MinIO 服务地址 |
 | `MINIO_ACCESS_KEY` | `rm01` | MinIO 访问密钥 |
 | `MINIO_SECRET_KEY` | `rm01rm01` | MinIO 密钥 |
 | `MINIO_BUCKET` | `rm01` | MinIO 存储桶 |
@@ -36,7 +36,7 @@
 
 ## 1. WebSocket（主要接口）
 
-### `ws://<host>:59092/ws`
+### `ws://<host>:59093/ws`
 
 双向通道，传输二进制视频流 + JSON 控制消息。
 
@@ -57,7 +57,9 @@
 | `activity_event` | `event: {t, type, intensity, ratio, desc}` | Diff Engine 检测到的单个变化事件，累积供定时任务使用 |
 | `clear_history` | — | 清除对话历史 + 视频缓冲 + 活动事件 |
 | `reset_stream` | — | 仅清空视频缓冲 |
-| `create_task` | `interval`, `prompt`, `system_prompt`, `scene_threshold`, `min_interval` | 创建 WS 定时任务（共享当前 WS 的视频缓冲） |
+| `create_task` | `interval`, `prompt`, `system_prompt`, `scene_threshold`, `min_interval` | 创建 WS 定时任务（单任务模式，自动停止已有任务） |
+| `start_config` | — | 从全局配置创建任务（单任务模式，自动停止已有任务） |
+| `stop_all_tasks` | — | 停止所有 WS 定时任务 |
 | `delete_task` | `task_id` | 删除指定 WS 定时任务 |
 | `list_tasks` | — | 列出当前 WS 连接的所有定时任务 |
 | `ping` | — | 心跳 |
@@ -74,20 +76,70 @@
 | `error` | `id`(可选), `text` | 错误信息 |
 | `history_cleared` | — | clear_history 响应 |
 | `pong` | — | ping 响应 |
-| `task_created` | `task_id`, `interval`, `prompt` | create_task 响应 |
+| `task_created` | `task_id`, `interval`, `prompt` | create_task / start_config 响应 |
 | `task_deleted` | `task_id` | delete_task 响应 |
 | `task_list` | `tasks: [{task_id, interval, prompt, running}]` | list_tasks 响应 |
 | `task_start` | `task_id`, `id`, `frames_used`, `video_duration`, `activity_events` | 定时任务开始查询 |
 | `task_result` | `task_id`, `id`, `query_count` | 定时任务查询完成 |
 | `task_error` | `task_id`, `text` | 定时任务出错 |
+| `all_tasks_stopped` | `stopped: [task_id, ...]` | stop_all_tasks 响应 |
 
 ---
 
-## 2. REST API — 设备管理
+## 2. REST API — 全局配置
+
+### `GET /api/config`
+
+获取全局配置。未保存时返回默认值。
+
+```json
+{
+  "config": {
+    "device": "",
+    "interval": 30,
+    "prompt": "请描述当前画面中的内容和变化。",
+    "system_prompt": "",
+    "scene_threshold": 0.05,
+    "min_interval": 3.0,
+    "resolution": "1920x1080",
+    "bitrate": "500000"
+  }
+}
+```
+
+### `POST /api/config`
+
+保存全局配置。支持部分更新（只传需要修改的字段）。
+
+**请求体**（均为可选）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `device` | string | 视频设备标识 |
+| `interval` | int | 查询间隔（秒） |
+| `prompt` | string | 任务提示词 |
+| `system_prompt` | string | 系统提示词 |
+| `scene_threshold` | float | 变化灵敏度 |
+| `min_interval` | float | 保底采样间隔（秒） |
+| `resolution` | string | 分辨率（如 `"1920x1080"`） |
+| `bitrate` | string | 视频码率（如 `"500000"`） |
+
+**响应**：
+
+```json
+{
+  "status": "saved",
+  "config": { ... }
+}
+```
+
+---
+
+## 3. REST API — 设备管理
 
 ### `GET /api/devices`
 
-列出所有可用的 UVC/V4L2 视频采集设备。
+列出所有可用的 UVC/V4L2 视频采集设备（用于 Headless 任务）。
 
 ```json
 {
@@ -99,7 +151,7 @@
 
 ---
 
-## 3. REST API — Headless 任务管理
+## 4. REST API — Headless 任务管理
 
 > 服务端 V4L2 直接采集的后台任务，不依赖浏览器推流。需要服务器有摄像头设备。
 
@@ -130,7 +182,7 @@
 
 ### `GET /api/tasks/{task_id}`
 
-获取指定任务详情。
+获取指定任务详情。格式同上 `tasks` 数组中的单个元素。
 
 ### `POST /api/tasks`
 
@@ -157,26 +209,110 @@
 
 ---
 
-## 4. REST API — 兼容接口
-
-| 接口 | 行为 |
-|------|------|
-| `GET /api/status` | 任务总览（运行数、任务摘要） |
-| `POST /api/start` | 等同 `POST /api/tasks` |
-| `POST /api/stop` | 停止所有任务 |
-| `GET /api/results` | 所有任务合并结果（`?limit=10`） |
-
----
-
 ## 5. REST API — MinIO 存储
 
 ### `GET /api/minio/list`
 
 列出 `context/` 下所有文件（`?limit=50`）。
 
+```json
+{
+  "objects": [{
+    "name": "context/context.md",
+    "size": 1234,
+    "last_modified": "2026-04-14T08:00:00+00:00"
+  }]
+}
+```
+
 ### `GET /api/minio/read`
 
-读取文件（`?path=context/xxx.md`）。
+读取文件内容（`?path=context/xxx.md`）。仅允许访问 `context/` 前缀下的文件。
+
+```json
+{
+  "path": "context/xxx.md",
+  "content": "..."
+}
+```
+
+### `GET /api/minio/stats`
+
+存储统计信息。
+
+```json
+{
+  "count": 6,
+  "total_size": 29670
+}
+```
+
+---
+
+## 6. REST API — 启动 / 停止 / 状态
+
+> 主要控制接口。无需参数，自动从全局配置读取设置并使用浏览器 WS 推流。需要 WebSocket 已连接。
+
+### `POST /api/start`
+
+从全局配置启动 WS 定时任务（单任务模式，自动停止已有任务）。无需请求体。
+
+**前置条件**：浏览器已通过 WebSocket 连接并推流。
+
+**响应**：
+
+```json
+{
+  "task_id": "d5f0c9e1",
+  "status": "started",
+  "interval": 30,
+  "prompt": "请描述当前画面中的内容和变化。"
+}
+```
+
+**错误**（无 WS 连接时）：
+
+```json
+{
+  "error": "No active WebSocket connection"
+}
+```
+
+### `POST /api/stop`
+
+停止当前 WS 任务。无需请求体。
+
+**响应**：
+
+```json
+{
+  "status": "stopped",
+  "stopped": ["d5f0c9e1"]
+}
+```
+
+### `GET /api/status`
+
+获取当前系统状态（WS 连接、WS 任务、Headless 任务）。
+
+```json
+{
+  "ws_connected": true,
+  "ws_task": {
+    "task_id": "d5f0c9e1",
+    "interval": 30,
+    "prompt": "请描述当前画面中的内容和变化。",
+    "running": true
+  },
+  "headless_tasks_count": 0,
+  "headless_running_count": 0,
+  "headless_tasks": []
+}
+```
+
+### `GET /api/results`
+
+所有 Headless 任务的合并结果（`?limit=10`）。
 
 ### `GET /api/minio/stats`
 

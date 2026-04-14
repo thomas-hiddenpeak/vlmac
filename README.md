@@ -8,7 +8,8 @@
 - **智能帧提取** — ffmpeg 场景检测 + 保底采样 + 智能降采样，自动选取关键帧
 - **变化监测（Diff Engine）** — 前端 16×9 网格像素对比，实时检测画面变化并标注事件
 - **手动对话查询** — 随时发问，VLM 流式回答，支持多轮对话历史
-- **定时任务** — 创建多个周期性自动分析任务，共享同一视频流
+- **定时任务** — 单任务模式，自动开启推流并周期分析画面
+- **全局配置** — 保存/加载所有面板设置（设备、分辨率、码率、提示词、灵敏度等）
 - **MinIO 持久化** — 查询记录自动保存为 Markdown 文件
 
 ## 架构
@@ -28,7 +29,7 @@
 - Python 3.10+
 - ffmpeg
 - [vLLM](https://github.com/vllm-project/vllm) 服务（默认 `localhost:58000`）
-- MinIO（默认 `localhost:9000`）
+- MinIO（默认 `localhost:59000`）
 
 ### 安装
 
@@ -42,7 +43,7 @@ pip install -r requirements.txt
 python server.py
 ```
 
-访问 `http://localhost:59092`，授权摄像头后点击「开始推流」即可使用。
+访问 `http://localhost:59093`，授权摄像头后点击「开始推流」即可使用。
 
 ### 环境变量
 
@@ -50,7 +51,7 @@ python server.py
 |------|--------|------|
 | `VLLM_BASE_URL` | `http://localhost:58000` | vLLM 服务地址 |
 | `VLLM_MODEL` | `RM-01 VLM` | 模型名称 |
-| `MINIO_ENDPOINT` | `localhost:9000` | MinIO 地址 |
+| `MINIO_ENDPOINT` | `localhost:59000` | MinIO 地址 |
 | `MINIO_ACCESS_KEY` | `rm01` | MinIO 访问密钥 |
 | `MINIO_SECRET_KEY` | `rm01rm01` | MinIO 密钥 |
 | `MINIO_BUCKET` | `rm01` | MinIO 存储桶 |

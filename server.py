@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from minio import Minio
@@ -25,9 +25,41 @@ VLLM_BASE = os.environ.get("VLLM_BASE_URL", "http://localhost:58000")
 VLLM_MODEL = os.environ.get("VLLM_MODEL", "RM-01 VLM")
 
 STATIC_DIR = Path(__file__).parent / "static"
+CONFIG_FILE = Path(__file__).parent / "config.json"
+
+# ---- REST ↔ WS 互操作（活跃 WS 连接引用） ----
+_ws_ref: dict = {}  # 由 websocket_endpoint 填充: ws, tasks, task_configs, task_loop_fn
+
+# ---- 全局配置（单一配置文件） ----
+_DEFAULT_CONFIG = {
+    "device": "",
+    "interval": 30,
+    "prompt": "请描述当前画面中的内容和变化。",
+    "system_prompt": "",
+    "scene_threshold": 0.05,
+    "min_interval": 3.0,
+    "resolution": "1920x1080",
+    "bitrate": "500000",
+}
+
+
+def _load_config() -> dict:
+    """Load global config from JSON file."""
+    if CONFIG_FILE.exists():
+        try:
+            return json.loads(CONFIG_FILE.read_text("utf-8"))
+        except Exception as e:
+            print(f"[config] Load error: {e}")
+    return dict(_DEFAULT_CONFIG)
+
+
+def _save_config(config: dict):
+    """Save global config to JSON file."""
+    CONFIG_FILE.write_text(json.dumps(config, ensure_ascii=False, indent=2), "utf-8")
+    print(f"[config] Saved global config")
 
 # ---- MinIO config ----
-MINIO_ENDPOINT = os.environ.get("MINIO_ENDPOINT", "localhost:9000")
+MINIO_ENDPOINT = os.environ.get("MINIO_ENDPOINT", "localhost:59000")
 MINIO_ACCESS_KEY = os.environ.get("MINIO_ACCESS_KEY", "rm01")
 MINIO_SECRET_KEY = os.environ.get("MINIO_SECRET_KEY", "rm01rm01")
 MINIO_BUCKET = os.environ.get("MINIO_BUCKET", "rm01")
@@ -40,12 +72,15 @@ minio_client = Minio(
     secure=False,
 )
 
-# Ensure bucket exists
-if not minio_client.bucket_exists(MINIO_BUCKET):
-    minio_client.make_bucket(MINIO_BUCKET)
-    print(f"[minio] Created bucket: {MINIO_BUCKET}")
-else:
-    print(f"[minio] Bucket exists: {MINIO_BUCKET}")
+# Ensure bucket exists (non-blocking — MinIO 不可用时跳过)
+try:
+    if not minio_client.bucket_exists(MINIO_BUCKET):
+        minio_client.make_bucket(MINIO_BUCKET)
+        print(f"[minio] Created bucket: {MINIO_BUCKET}")
+    else:
+        print(f"[minio] Bucket exists: {MINIO_BUCKET}")
+except Exception as e:
+    print(f"[minio] WARNING: MinIO 不可用 ({e.__class__.__name__}), 存储功能将在连接恢复后自动生效")
 
 
 @app.get("/")
@@ -144,6 +179,28 @@ async def api_minio_stats():
             count += 1
         return {"count": count, "total_size": total_size}
     return await loop.run_in_executor(None, _stats)
+
+
+# ---- 全局配置 API ----
+_CONFIG_KEYS = {"device", "interval", "prompt", "system_prompt", "scene_threshold", "min_interval", "resolution", "bitrate"}
+
+
+@app.get("/api/config")
+async def api_get_config():
+    """Get global config."""
+    return {"config": _load_config()}
+
+
+@app.post("/api/config")
+async def api_save_config(request: Request):
+    """Save global config."""
+    body = await request.json()
+    config = _load_config()
+    for k in _CONFIG_KEYS:
+        if k in body:
+            config[k] = body[k]
+    _save_config(config)
+    return {"status": "saved", "config": config}
 
 
 # ---- Capture manager (shared per device) ----
@@ -413,33 +470,111 @@ async def api_task_results(task_id: str, limit: int = 10):
     return {"results": task.results[-limit:]}
 
 
-# ---- Backward compat: /api/status, /api/start, /api/stop, /api/results ----
-@app.get("/api/status")
-async def api_status():
-    """Get summary status of all tasks."""
-    running = [t for t in tasks.values() if t.running]
+# ---- 主要接口: /api/start, /api/stop, /api/status (WS 单任务模式) ----
+@app.post("/api/start")
+async def api_start():
+    """从全局配置启动 WS 单任务（无需参数，使用浏览器推流）。"""
+    ws = _ws_ref.get("ws")
+    ws_tasks = _ws_ref.get("tasks")
+    ws_task_configs = _ws_ref.get("task_configs")
+    task_loop_fn = _ws_ref.get("task_loop_fn")
+    if not ws or ws_tasks is None or task_loop_fn is None:
+        return {"error": "No active WebSocket connection"}
+
+    # 单任务模式: 先停止已有任务
+    for tid in list(ws_tasks.keys()):
+        ws_task_configs.pop(tid, None)
+        ws_tasks[tid].cancel()
+        try:
+            await ws_tasks[tid]
+        except asyncio.CancelledError:
+            pass
+    ws_tasks.clear()
+    ws_task_configs.clear()
+
+    # 从全局配置创建任务
+    saved = _load_config()
+    task_id = uuid.uuid4().hex[:8]
+    cfg = {
+        "interval": max(5, min(3600, saved.get("interval", 30))),
+        "prompt": saved.get("prompt", "请描述当前画面中的内容和变化。"),
+        "system_prompt": saved.get("system_prompt", ""),
+        "scene_threshold": saved.get("scene_threshold", 0.05),
+        "min_interval": saved.get("min_interval", 3.0),
+    }
+    ws_task_configs[task_id] = cfg
+    ws_tasks[task_id] = asyncio.create_task(task_loop_fn(task_id))
+
+    # 通知前端开始推流
+    await ws.send_json({"type": "start_streaming"})
+    await ws.send_json({
+        "type": "task_created", "task_id": task_id,
+        "interval": cfg["interval"], "prompt": cfg["prompt"],
+    })
+    print(f"[api] Task {task_id} started from global config via REST")
+
     return {
-        "running": len(running) > 0,
-        "tasks_count": len(tasks),
-        "running_count": len(running),
-        "tasks": [{"task_id": t.task_id, "device": t.device, "interval": t.interval} for t in running],
+        "task_id": task_id,
+        "status": "started",
+        "interval": cfg["interval"],
+        "prompt": cfg["prompt"],
     }
 
 
-@app.post("/api/start")
-async def api_start_compat(req: CreateTaskRequest):
-    """Create a task (backward compatible)."""
-    return await api_create_task(req)
-
-
 @app.post("/api/stop")
-async def api_stop_compat():
-    """Stop all running tasks (backward compatible)."""
+async def api_stop():
+    """停止当前 WS 任务（无需参数）。"""
+    ws = _ws_ref.get("ws")
+    ws_tasks = _ws_ref.get("tasks")
+    ws_task_configs = _ws_ref.get("task_configs")
+    if not ws or ws_tasks is None:
+        return {"error": "No active WebSocket connection"}
+
     stopped = []
-    for task_id in list(tasks.keys()):
-        result = await api_delete_task(task_id)
-        stopped.append(result)
+    for tid in list(ws_tasks.keys()):
+        ws_task_configs.pop(tid, None)
+        ws_tasks[tid].cancel()
+        try:
+            await ws_tasks[tid]
+        except asyncio.CancelledError:
+            pass
+        stopped.append(tid)
+    ws_tasks.clear()
+    ws_task_configs.clear()
+
+    await ws.send_json({"type": "all_tasks_stopped", "stopped": stopped})
+    # 通知前端停止推流
+    await ws.send_json({"type": "stop_streaming"})
+    print(f"[api] Tasks stopped via REST: {stopped}")
+
     return {"status": "stopped", "stopped": stopped}
+
+
+@app.get("/api/status")
+async def api_status():
+    """获取当前状态（WS 连接 + WS 任务 + Headless 任务）。"""
+    ws_connected = bool(_ws_ref.get("ws"))
+    ws_tasks = _ws_ref.get("tasks") or {}
+    ws_task_configs = _ws_ref.get("task_configs") or {}
+
+    ws_task_info = None
+    for tid, cfg in ws_task_configs.items():
+        ws_task_info = {
+            "task_id": tid,
+            "interval": cfg.get("interval"),
+            "prompt": cfg.get("prompt", "")[:50],
+            "running": tid in ws_tasks and not ws_tasks[tid].done(),
+        }
+        break  # 单任务模式，只有一个
+
+    headless_running = [t for t in tasks.values() if t.running]
+    return {
+        "ws_connected": ws_connected,
+        "ws_task": ws_task_info,
+        "headless_tasks_count": len(tasks),
+        "headless_running_count": len(headless_running),
+        "headless_tasks": [{"task_id": t.task_id, "device": t.device, "interval": t.interval} for t in headless_running],
+    }
 
 
 @app.get("/api/results")
@@ -924,8 +1059,11 @@ async def websocket_endpoint(ws: WebSocket):
     ws_tasks: dict[str, asyncio.Task] = {}
     ws_task_configs: dict[str, dict] = {}  # task_id → config
 
+    # 注册到全局引用，供 REST API 使用
+    _ws_ref.clear()
+
     async def _take_buffer_snapshot():
-        """Take a snapshot of the current video buffer and reset it. Returns (bytes, ext, duration, events)."""
+        """Take a snapshot of the current video buffer and reset it."""
         nonlocal video_chunks, video_start_time, server_activity_events
         if not video_chunks:
             return None, "video/webm", 0, []
@@ -1154,6 +1292,12 @@ async def websocket_endpoint(ws: WebSocket):
                 except Exception:
                     pass
 
+    # 填充全局引用，供 REST API (/api/start, /api/stop) 使用
+    _ws_ref["ws"] = ws
+    _ws_ref["tasks"] = ws_tasks
+    _ws_ref["task_configs"] = ws_task_configs
+    _ws_ref["task_loop_fn"] = _ws_task_loop
+
     try:
         while True:
             message = await ws.receive()
@@ -1231,6 +1375,17 @@ async def websocket_endpoint(ws: WebSocket):
                 await ws.send_json({"type": "pong"})
 
             elif msg["type"] == "create_task":
+                # 单任务模式: 先停止已有任务
+                for tid in list(ws_tasks.keys()):
+                    ws_task_configs.pop(tid, None)
+                    ws_tasks[tid].cancel()
+                    try:
+                        await ws_tasks[tid]
+                    except asyncio.CancelledError:
+                        pass
+                ws_tasks.clear()
+                ws_task_configs.clear()
+
                 task_id = uuid.uuid4().hex[:8]
                 cfg = {
                     "interval": max(5, min(3600, msg.get("interval", 30))),
@@ -1245,7 +1400,53 @@ async def websocket_endpoint(ws: WebSocket):
                     "type": "task_created", "task_id": task_id,
                     "interval": cfg["interval"], "prompt": cfg["prompt"],
                 })
-                print(f"[ws] Task {task_id} created: interval={cfg['interval']}s")
+                print(f"[ws] Task {task_id} created (single mode): interval={cfg['interval']}s")
+
+            elif msg["type"] == "start_config":
+                # 一键启动: 从全局配置创建任务
+                # 先停止已有任务
+                for tid in list(ws_tasks.keys()):
+                    ws_task_configs.pop(tid, None)
+                    ws_tasks[tid].cancel()
+                    try:
+                        await ws_tasks[tid]
+                    except asyncio.CancelledError:
+                        pass
+                ws_tasks.clear()
+                ws_task_configs.clear()
+
+                saved = _load_config()
+                task_id = uuid.uuid4().hex[:8]
+                cfg = {
+                    "interval": max(5, min(3600, saved.get("interval", 30))),
+                    "prompt": saved.get("prompt", "请描述当前画面中的内容和变化。"),
+                    "system_prompt": saved.get("system_prompt", ""),
+                    "scene_threshold": saved.get("scene_threshold", 0.05),
+                    "min_interval": saved.get("min_interval", 3.0),
+                }
+                ws_task_configs[task_id] = cfg
+                ws_tasks[task_id] = asyncio.create_task(_ws_task_loop(task_id))
+                await ws.send_json({
+                    "type": "task_created", "task_id": task_id,
+                    "interval": cfg["interval"], "prompt": cfg["prompt"],
+                })
+                print(f"[ws] Task {task_id} started from global config")
+
+            elif msg["type"] == "stop_all_tasks":
+                # 一键停止全部 WS 任务
+                stopped = []
+                for tid in list(ws_tasks.keys()):
+                    ws_task_configs.pop(tid, None)
+                    ws_tasks[tid].cancel()
+                    try:
+                        await ws_tasks[tid]
+                    except asyncio.CancelledError:
+                        pass
+                    stopped.append(tid)
+                ws_tasks.clear()
+                ws_task_configs.clear()
+                await ws.send_json({"type": "all_tasks_stopped", "stopped": stopped})
+                print(f"[ws] All tasks stopped: {stopped}")
 
             elif msg["type"] == "delete_task":
                 task_id = msg.get("task_id", "")
@@ -1279,6 +1480,8 @@ async def websocket_endpoint(ws: WebSocket):
         except Exception:
             pass
     finally:
+        # 清除全局引用
+        _ws_ref.clear()
         # Cancel all WS tasks on disconnect
         for tid, t in ws_tasks.items():
             t.cancel()
@@ -1295,4 +1498,4 @@ async def websocket_endpoint(ws: WebSocket):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=59092)
+    uvicorn.run(app, host="0.0.0.0", port=59093)
